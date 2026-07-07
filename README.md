@@ -30,6 +30,46 @@ https://c4ede41f78e5.ngrok-free.app/
 
 > 💡 **快速提示**：本项目使用 Conda 环境管理，支持本地开发（`local.sh`）和公网访问（`ngrok.sh`）两种启动方式。
 
+## ⚠️ 重要说明（请先阅读）
+
+> 本仓库是在原项目基础上二次开发的版本，以下几点与常规认知/原始说明不同，特此说明。
+
+### 1. 多模型支持（Claude 中转 / DeepSeek / 通义千问）
+
+系统的 LLM 调用统一走 **OpenAI 兼容接口**，可在 `config.yaml` 中通过 `llm_provider` 一键切换，无需改动任何业务代码：
+
+| provider | 说明 |
+| --- | --- |
+| `claude` | 通过 [apiyi](https://api.apiyi.com) 中转调用 Claude（`api_base` 需带 `/v1`） |
+| `deepseek` | DeepSeek 官方接口（默认 `deepseek-chat`） |
+| `qwen` | 通义千问 / DashScope（默认 `qwen-plus`） |
+
+详见下方 [配置说明](#️-配置说明)。
+
+### 2. 内置 Redis 源码，但 Redis 并非必需
+
+仓库自带 `redis/redis-8.0.0/`（约 **13MB** 的 Redis C/Tcl 源码），仅供 `local.sh` 在 **Linux/macOS** 上编译并启动本地 Redis 使用。
+
+**Redis 是可选的**：若未启动 Redis，对话存储会自动降级为内存存储（`chatstore.py` / `animal_hospital.py` 内置了连接失败回退逻辑），不影响正常问诊，仅重启后不保留历史会话。
+
+### 3. Windows / 无 Redis 的最简启动
+
+不使用 `local.sh`（它依赖 bash 和自带的 Linux 版 Redis 二进制）时，可直接用 uvicorn 启动：
+
+```bash
+# 需 Python 3.10+（推荐 3.12）
+python -m venv .venv
+.venv/Scripts/pip install -r requirements.txt      # Windows；Linux/macOS 改用 .venv/bin/pip
+
+cp config.example.yaml config.yaml                 # 填入 API Key
+
+# Windows 控制台默认 GBK，需开启 UTF-8，否则日志里的 emoji 会触发编码报错
+set PYTHONUTF8=1                                    # PowerShell: $env:PYTHONUTF8=1
+python -m uvicorn main.app:app --port 3367
+```
+
+> 提示：代码中含大量带 emoji 的 `print` 日志，Windows 需设置 `PYTHONUTF8=1`（或 `PYTHONIOENCODING=utf-8`）才能正常启动。
+
 ## ✨ 特性
 
 ### 🎯 核心功能
@@ -47,7 +87,7 @@ https://c4ede41f78e5.ngrok-free.app/
 
 ### 🎨 用户界面
 - 类似 Gemini 的现代化聊天界面
-- 侧边栏任务管理（今天/昨天/过去7天分组）
+- 侧边栏会话管理（按时间倒序，显示日期/时间，支持重命名）
 - 实时流式消息显示
 - 知识库检索开关
 - 用户数据管理后台
@@ -56,8 +96,8 @@ https://c4ede41f78e5.ngrok-free.app/
 
 ### 环境要求
 
-- Anaconda 或 Miniconda
-- Redis 服务器（项目自带）
+- Python 3.10+（推荐 3.12）；也可使用 Anaconda / Miniconda
+- Redis 服务器（项目自带，**可选**；未启动时自动降级为内存存储）
 - 足够的磁盘空间用于向量索引（建议 2GB+）
 - （可选）ngrok 用于公网访问
 
@@ -65,8 +105,8 @@ https://c4ede41f78e5.ngrok-free.app/
 
 1. **克隆项目**
 ```bash
-git clone https://github.com/Jimmy0743/Veta.git
-cd veta
+git clone https://github.com/kz980213/Agentic_Veta.git
+cd Agentic_Veta
 ```
 
 2. **创建 Conda 环境**
@@ -207,17 +247,38 @@ src/redis-server --port 6378 --daemonize yes
 
 ### 配置文件结构
 
-编辑 `config.yaml` 文件来配置系统：
+编辑 `config.yaml` 文件来配置系统（由 `config.example.yaml` 复制而来）：
 
 ```yaml
-# OpenAI API 配置
+# 模型提供商选择：claude | deepseek | qwen（切换模型只需改这一行）
+llm_provider: "claude"
+
+# 各提供商配置（三家均为 OpenAI 兼容接口）
+providers:
+  claude:                                   # Claude —— apiyi 中转，base_url 需带 /v1
+    api_base: "https://api.apiyi.com/v1"
+    api_key: "your-apiyi-api-key"
+    model: "claude-sonnet-4-5-20250929"
+    temperature: 0.7
+  deepseek:                                 # DeepSeek 官方接口
+    api_base: "https://api.deepseek.com"
+    api_key: "your-deepseek-api-key"
+    model: "deepseek-chat"                  # 推理版可用 deepseek-reasoner
+    temperature: 0.7
+  qwen:                                     # 通义千问 / DashScope
+    api_base: "https://dashscope.aliyuncs.com/compatible-mode/v1"
+    api_key: "your-qwen-api-key"
+    model: "qwen-plus"
+    temperature: 0.9
+
+# 兼容旧版：当 llm_provider 未设置或对应 provider 缺失时回退到此
 openai:
   api_base: "https://dashscope.aliyuncs.com/compatible-mode/v1"
-  api_key: "your-api-key-here"  # 替换为你的 API Key
+  api_key: "your-api-key-here"
   model: "qwen-plus"
   temperature: 0.9
 
-# Redis 配置
+# Redis 配置（可选，未启动时自动降级为内存存储）
 redis:
   host: "127.0.0.1"
   port: 6378
